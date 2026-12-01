@@ -470,7 +470,11 @@ let wasIdle=false;stage.addEventListener('pointerdown',()=>{wasIdle=stage.classL
 v.addEventListener('click',()=>{if(wasIdle&&matchMedia('(hover:none)').matches){wasIdle=false;return}toggle()});v.addEventListener('dblclick',fs);
 v.addEventListener('play',()=>$('pp').innerHTML=ic('pause'));v.addEventListener('pause',()=>$('pp').innerHTML=ic('play'));
 v.addEventListener('volumechange',()=>{$('mute').innerHTML=ic(v.muted||!v.volume?'mute':'vol');volS.set(v.muted?0:v.volume)});
-document.addEventListener('fullscreenchange',()=>{$('fs').innerHTML=ic(document.fullscreenElement?'min':'max');place()});
+document.addEventListener('fullscreenchange',()=>{
+  const f=!!document.fullscreenElement;$('fs').innerHTML=ic(f?'min':'max');place();
+  /* phones: turn sideways for wide videos in fullscreen, release on exit (Android Chrome; iOS ignores it) */
+  try{const o=screen.orientation;if(o&&o.lock){if(f){if(v.videoWidth>=v.videoHeight)o.lock('landscape').catch(()=>{})}else o.unlock()}}catch(e){}
+});
 v.addEventListener('timeupdate',()=>{
   if(v.duration&&!seekS.drag){seekS.set(v.currentTime/v.duration*1000);$('tcur').textContent=fmt(v.currentTime)}
   $('tdur').textContent=fmt(v.duration);
