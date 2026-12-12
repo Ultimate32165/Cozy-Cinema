@@ -94,6 +94,9 @@ aside{flex:1 1 0;width:auto;max-height:none;min-height:110px}
 body.theater{background:#050506}body.theater #top,body.theater aside{display:none}body.theater main{padding:14px}body.theater #stage{box-shadow:none}
 #flash{position:absolute;left:50%;top:50%;width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;opacity:0;pointer-events:none;z-index:4;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}#flash svg{width:30px;height:30px}
 #flash.go{animation:fl .55s ease-out}@keyframes fl{0%{opacity:0;scale:.8}25%{opacity:1;scale:1}100%{opacity:0;scale:1.15}}
+main,aside{position:relative}
+#glow{position:absolute;pointer-events:none;border-radius:16px;filter:blur(40px) saturate(1.7);opacity:0;transition:opacity .4s}#glow.on{opacity:.6}
+:root:is([data-theme=graphite],[data-theme=midnight],[data-theme=forest]) #glow.on,body.theater #glow.on{opacity:.85}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head><body>
 <header id="top"><div id="brand"><span id="logo"></span><b>Cozy Cinema</b></div><div id="np">Pick something cozy</div>
@@ -103,7 +106,7 @@ body.theater{background:#050506}body.theater #top,body.theater aside{display:non
 <button class="ib" id="rest" style="display:none" data-i="refresh" data-tip="Restore library" aria-label="Restore library"></button>
 <button class="ib" id="forget" style="display:none" data-i="trash" data-tip="Forget folders" aria-label="Forget saved folders"></button>
 <span class="rel"><button class="ib" data-pop="themes" data-i="palette" data-tip="Themes" aria-label="Themes"></button>
-<div class="pop" id="pop-themes"><h3>Pick a mood</h3><div class="tgrid" id="tgrid"></div></div></span>
+<div class="pop" id="pop-themes"><h3>Pick a mood</h3><div class="tgrid" id="tgrid"></div><div class="fld r" style="margin-top:12px"><span>Ambient glow</span><button class="tg" id="glow-t" role="switch" aria-label="Ambient glow"></button></div></div></span>
 <span class="rel"><button class="ib" data-pop="keys" data-i="help" data-tip="Shortcuts" aria-label="Shortcuts"></button>
 <div class="pop" id="pop-keys"><h3>Shortcuts</h3><div class="keys" id="keys"></div></div></span>
 <button class="ib on" id="plt" data-i="list" data-tip="Up next" aria-label="Show or hide the list"></button>
@@ -281,7 +284,7 @@ async function loadSub(i){
   try{cues=subs[i].cues||parseSub(await readText(subs[i]))}catch(e){toast('Could not read that subtitle file')}
   applyCues();toast(subs[i].live?'Subtitles on':cues.length?cues.length+' subtitle lines loaded':'No subtitles found in that file');
 }
-function applyCues(){cues.sort((a,b)=>a.s-b.s);lastTxt=null}
+function applyCues(){cues.sort((a,b)=>a.s-b.s);lastTxt=null;kick()}
 function shift(d){offset=Math.round((offset+d)*10)/10;$('dv').textContent=(offset>0?'+':'')+offset.toFixed(1)+'s';applyCues();toast('Subtitle timing '+offset.toFixed(1)+'s')}
 
 function setSpeed(s,quiet){s=Math.round(clamp(s,.25,4)*100)/100;speed=s;v.defaultPlaybackRate=s;v.playbackRate=s;spS.set(s);
@@ -368,7 +371,7 @@ async function embSubs(file,my){
             const p=(await rd(ds+tn.l+3,size-tn.l-3)).slice();
             const s=(ct+rel)*scale/1e9,c={s,e:s+3,t:cleanSub(dec.decode(p),/ASS|SSA/.test(t.codec))};
             if(id.v===0xA1&&gd!=null)c.e=s+gd*scale/1e9;
-            if(c.t){put(t.cues,c);if(id.v===0xA1)last=c}
+            if(c.t){put(t.cues,c);kick();if(id.v===0xA1)last=c}
           }
           break}
       }
@@ -533,11 +536,33 @@ const tgO=Tg('ss-out',x=>{S.out=x;applyStyle()}),tgB=Tg('ss-bold',x=>{S.bold=x;a
 function syncCtl(){SL.forEach(([k])=>{sls[k].set(S[k]);shw(k)});fontDd.setValue(S.font);tgO.set(S.out);tgB.set(S.bold);applyStyle()}
 document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{S.col=b.dataset.c;applyStyle()});
 $('ss-reset').onclick=()=>{S={...DEF};syncCtl();toast('Subtitle style reset')};
-new ResizeObserver(()=>{applyStyle();place();lift()}).observe(stage);syncCtl();setSpeed(1,1);
+new ResizeObserver(()=>{applyStyle();place();lift();placeGlow()}).observe(stage);syncCtl();setSpeed(1,1);
 {const st=store.get('theme');setTheme(THEMES.some(t=>t[0]===st)?st:matchMedia('(prefers-color-scheme:dark)').matches?'graphite':'paper')}
 
 const esc=t=>t.replace(/<(?!\/?(i|b|u)>)[^>]*>/gi,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/&lt;(\/?)(i|b|u)>/gi,'<$1$2>');
-(function tick(){
+/* ambient glow: a tiny copy of the frame, blurred behind the player */
+const gw=document.createElement('canvas');gw.id='glow';gw.width=32;gw.height=18;gw.setAttribute('aria-hidden','true');document.querySelector('main').prepend(gw);
+const gx=gw.getContext('2d');
+let glowOn=(store.get('glow')||(matchMedia('(prefers-reduced-motion:reduce)').matches?'0':'1'))==='1',glowAt=0,raf=0;
+function placeGlow(){Object.assign(gw.style,{left:stage.offsetLeft+'px',top:stage.offsetTop+'px',width:stage.offsetWidth+'px',height:stage.offsetHeight+'px'})}
+/* mix<1 blends with the previous sample so colors change softly */
+function paintGlow(mix){if(!glowOn||document.fullscreenElement||v.readyState<2)return;gx.globalAlpha=mix;gx.drawImage(v,0,0,32,18);gw.classList.add('on')}
+const tgG=Tg('glow-t',x=>{glowOn=x;store.set('glow',x?'1':'0');if(x){placeGlow();paintGlow(1)}else gw.classList.remove('on')});tgG.set(glowOn);
+['loadeddata','seeked'].forEach(n=>v.addEventListener(n,()=>{placeGlow();paintGlow(1)}));
+v.addEventListener('emptied',()=>gw.classList.remove('on'));
+document.addEventListener('fullscreenchange',()=>paintGlow(1));
+
+/* captions and glow redraw every frame only while playing, once otherwise */
+function kick(){if(!raf)raf=requestAnimationFrame(loop)}
+function loop(now){
+  drawCap();
+  if(v.paused||v.ended){raf=0;return}
+  if(now-glowAt>120){glowAt=now;paintGlow(.3)}
+  raf=requestAnimationFrame(loop);
+}
+['play','pause','seeked','timeupdate','emptied','loadeddata'].forEach(n=>v.addEventListener(n,kick));
+
+function drawCap(){
   const t=v.currentTime-offset;let txt='';
   if(cues.length){
     let lo=0,hi=cues.length-1,i=-1;
@@ -545,7 +570,6 @@ const esc=t=>t.replace(/<(?!\/?(i|b|u)>)[^>]*>/gi,'').replace(/&/g,'&amp;').repl
     for(let j=i;j>=0&&j>i-6;j--)if(cues[j].e>t)txt=cues[j].t+(txt?'\n'+txt:'');
   }
   if(txt!==lastTxt){lastTxt=txt;cap.style.display=txt?'block':'none';cap.innerHTML=esc(txt)}
-  requestAnimationFrame(tick);
-})();
+}
 
 </script></body></html>
